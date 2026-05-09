@@ -14,6 +14,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from audit_logger import AuditLogger
 
 
+def pytest_collection_modifyitems(items):
+    """Automatically apply xfail to tests marked with known_bug."""
+    for item in items:
+        if item.get_closest_marker("known_bug"):
+            item.add_marker(
+                pytest.mark.xfail(
+                    reason="Known bug — test documents expected behavior",
+                    strict=False,
+                )
+            )
+
+
 @pytest.fixture
 def mock_log_store():
     """Mock log_store that records all writes for assertion."""

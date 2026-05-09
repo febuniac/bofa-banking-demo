@@ -1,0 +1,6 @@
+# audit-logger dependencies
+# NOTE: No test dependencies configured — zero test infrastructure
+# OCC remediation required: add pytest, pytest-mock, pytest-cov
+
+python-dateutil==2.8.2
+boto3==1.34.0

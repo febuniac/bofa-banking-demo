@@ -24,63 +24,77 @@ class TokenValidationServiceTest {
     @Mock
     private SessionManager sessionManager;
 
+    @Mock
+    private AuditLogger auditLogger;
+
     private TokenValidationService service;
 
     private static final long EXPIRES_AT_EPOCH = 1718452800L;
 
     @BeforeEach
     void setUp() {
-        service = new TokenValidationService(tokenRepository, sessionManager);
+        service = new TokenValidationService(tokenRepository, sessionManager, auditLogger);
     }
 
-    // ---- Null and empty token ----
+    // ---- 1. Null token ----
 
     @Test
-    void validateToken_nullToken_returnsInvalid() {
+    void should_returnInvalid_when_tokenIsNull() {
         ValidationResult result = service.validateToken(null);
 
         assertFalse(result.isValid());
         assertEquals("Token is null or empty", result.getErrorMessage());
+        verify(auditLogger).log("AUTH_FAILURE", "Token is null or empty");
     }
 
+    // ---- 2. Empty string token ----
+
     @Test
-    void validateToken_emptyToken_returnsInvalid() {
+    void should_returnInvalid_when_tokenIsEmptyString() {
         ValidationResult result = service.validateToken("");
 
         assertFalse(result.isValid());
         assertEquals("Token is null or empty", result.getErrorMessage());
+        verify(auditLogger).log("AUTH_FAILURE", "Token is null or empty");
     }
 
-    // ---- Malformed JWT ----
+    // ---- 3. Malformed JWT — 1 segment (no dots) ----
 
     @Test
-    void validateToken_oneSegment_returnsInvalid() {
+    void should_returnInvalid_when_tokenHasOneSegment() {
         ValidationResult result = service.validateToken("singlesegment");
 
         assertFalse(result.isValid());
         assertEquals("Malformed JWT: expected 3 segments", result.getErrorMessage());
+        verify(auditLogger).log("AUTH_FAILURE", "Malformed JWT: expected 3 segments");
     }
 
+    // ---- 4. Malformed JWT — 2 segments (one dot) ----
+
     @Test
-    void validateToken_twoSegments_returnsInvalid() {
+    void should_returnInvalid_when_tokenHasTwoSegments() {
         ValidationResult result = service.validateToken("header.payload");
 
         assertFalse(result.isValid());
         assertEquals("Malformed JWT: expected 3 segments", result.getErrorMessage());
+        verify(auditLogger).log("AUTH_FAILURE", "Malformed JWT: expected 3 segments");
     }
 
+    // ---- 5. Malformed JWT — 4 segments (three dots) ----
+
     @Test
-    void validateToken_fourSegments_returnsInvalid() {
+    void should_returnInvalid_when_tokenHasFourSegments() {
         ValidationResult result = service.validateToken("a.b.c.d");
 
         assertFalse(result.isValid());
         assertEquals("Malformed JWT: expected 3 segments", result.getErrorMessage());
+        verify(auditLogger).log("AUTH_FAILURE", "Malformed JWT: expected 3 segments");
     }
 
-    // ---- Expired token ----
+    // ---- 6. Expired token — exactly at TTL boundary ----
 
     @Test
-    void validateToken_tokenAtExactTtlBoundary_returnsValid() {
+    void should_returnValid_when_tokenIsExactlyAtTtlBoundary() {
         Instant fixedNow = Instant.ofEpochSecond(EXPIRES_AT_EPOCH);
         try (MockedStatic<Instant> mockedInstant = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
             mockedInstant.when(Instant::now).thenReturn(fixedNow);
@@ -93,11 +107,14 @@ class TokenValidationServiceTest {
 
             assertTrue(result.isValid());
             verify(sessionManager).touch("sess-1");
+            verify(auditLogger).log("AUTH_SUCCESS", "user-1");
         }
     }
 
+    // ---- 7. Expired token — 1ms past TTL ----
+
     @Test
-    void validateToken_token1msPastTtl_returnsInvalid() {
+    void should_returnInvalid_when_tokenIsOneMsPastTtl() {
         Instant fixedNow = Instant.ofEpochSecond(EXPIRES_AT_EPOCH).plusMillis(1);
         try (MockedStatic<Instant> mockedInstant = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
             mockedInstant.when(Instant::now).thenReturn(fixedNow);
@@ -108,13 +125,14 @@ class TokenValidationServiceTest {
 
             assertFalse(result.isValid());
             assertEquals("Token has expired", result.getErrorMessage());
+            verify(auditLogger).log("AUTH_FAILURE", "Token has expired");
         }
     }
 
-    // ---- Wrong environment ----
+    // ---- 8. STAGING environment token used in PRODUCTION environment ----
 
     @Test
-    void validateToken_stagingTokenInProduction_returnsInvalid() {
+    void should_returnInvalid_when_stagingTokenUsedInProduction() {
         Instant fixedNow = Instant.ofEpochSecond(EXPIRES_AT_EPOCH - 100);
         try (MockedStatic<Instant> mockedInstant = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
             mockedInstant.when(Instant::now).thenReturn(fixedNow);
@@ -126,13 +144,14 @@ class TokenValidationServiceTest {
             assertFalse(result.isValid());
             assertTrue(result.getErrorMessage().contains("wrong environment"));
             assertTrue(result.getErrorMessage().contains("STAGING"));
+            verify(auditLogger).log("AUTH_FAILURE", "Token issued for wrong environment: STAGING");
         }
     }
 
-    // ---- Revoked token ----
+    // ---- 9. Revoked token (token exists in revocation list) ----
 
     @Test
-    void validateToken_revokedToken_returnsInvalid() {
+    void should_returnInvalid_when_tokenIsRevoked() {
         Instant fixedNow = Instant.ofEpochSecond(EXPIRES_AT_EPOCH - 100);
         try (MockedStatic<Instant> mockedInstant = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
             mockedInstant.when(Instant::now).thenReturn(fixedNow);
@@ -144,13 +163,14 @@ class TokenValidationServiceTest {
 
             assertFalse(result.isValid());
             assertEquals("Token has been revoked", result.getErrorMessage());
+            verify(auditLogger).log("AUTH_FAILURE", "Token has been revoked");
         }
     }
 
-    // ---- MFA not completed ----
+    // ---- 10. Token where MFA has not been completed ----
 
     @Test
-    void validateToken_mfaNotCompleted_returnsInvalid() {
+    void should_returnInvalid_when_mfaNotCompleted() {
         Instant fixedNow = Instant.ofEpochSecond(EXPIRES_AT_EPOCH - 100);
         try (MockedStatic<Instant> mockedInstant = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
             mockedInstant.when(Instant::now).thenReturn(fixedNow);
@@ -162,13 +182,14 @@ class TokenValidationServiceTest {
 
             assertFalse(result.isValid());
             assertEquals("MFA step not completed", result.getErrorMessage());
+            verify(auditLogger).log("AUTH_FAILURE", "MFA step not completed");
         }
     }
 
-    // ---- Signature verification failure ----
+    // ---- 11. Signature verification failure ----
 
     @Test
-    void validateToken_signatureVerificationFails_returnsInvalid() {
+    void should_returnInvalid_when_signatureVerificationFails() {
         Instant fixedNow = Instant.ofEpochSecond(EXPIRES_AT_EPOCH - 100);
         try (MockedStatic<Instant> mockedInstant = mockStatic(Instant.class, CALLS_REAL_METHODS)) {
             mockedInstant.when(Instant::now).thenReturn(fixedNow);
@@ -181,6 +202,7 @@ class TokenValidationServiceTest {
 
             assertFalse(result.isValid());
             assertEquals("Token signature verification failed", result.getErrorMessage());
+            verify(auditLogger).log("AUTH_FAILURE", "Token signature verification failed");
         }
     }
 
